@@ -1,0 +1,25 @@
+{
+  "name": "doimus-xiaomi",
+  "version": "0.1.0",
+  "description": "Doimus plugin for Xiaomi Mi Home and Aqara devices via Mi Cloud API",
+  "license": "Apache-2.0",
+  "main": "index.js",
+  "doimus": {
+    "type": "native",
+    "test_action": "testConfig",
+    "actions": [
+      {
+        "name": "xiaomi.login",
+        "label": "Sign in with Xiaomi",
+        "scope": "plugin"
+      }
+    ]
+  },
+  "dependencies": {},
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/doimushome/doimus-xiaomi.git"
+  },
+  "bugs": "https://github.com/doimushome/doimus-xiaomi/issues",
+  "homepage": "https://github.com/doimushome/doimus-xiaomi#readme"
+}

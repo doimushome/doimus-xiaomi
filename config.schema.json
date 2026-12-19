@@ -1,0 +1,39 @@
+{
+  "schema": {
+    "signIn": {
+      "type": "web_login",
+      "title": "Sign in with Xiaomi",
+      "description": "Sign in to your Xiaomi Mi account. Your password is used only to sign in and then forgotten — it is never saved on this hub.",
+      "buttonLabel": "Sign in with Xiaomi",
+      "doneLabel": "Signed in",
+      "action": "xiaomi.login",
+      "statusAction": "xiaomi.status",
+      "submitLabel": "Sign in",
+      "helpUrl": "https://account.xiaomi.com",
+      "fields": [
+        { "name": "username", "label": "E-mail", "type": "text", "placeholder": "you@example.com", "autocomplete": "username" },
+        { "name": "password", "label": "Password", "type": "password", "autocomplete": "current-password" }
+      ]
+    },
+    "country": {
+      "type": "string",
+      "title": "Server Region",
+      "default": "DE",
+      "advanced": true,
+      "oneOf": [
+        { "title": "China", "enum": ["CN"] },
+        { "title": "Germany", "enum": ["DE"] }
+      ],
+      "description": "The Xiaomi server region your Mi Home account uses."
+    },
+    "pollInterval": {
+      "type": "integer",
+      "title": "Poll Interval (seconds)",
+      "default": 120,
+      "minimum": 30,
+      "maximum": 3600,
+      "advanced": true,
+      "description": "How often the plugin refreshes device state."
+    }
+  }
+}
