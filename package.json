@@ -1,6 +1,6 @@
 {
   "name": "doimus-xiaomi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Doimus plugin for Xiaomi Mi Home and Aqara devices via Mi Cloud API",
   "license": "Apache-2.0",
   "main": "index.js",
@@ -16,6 +16,9 @@
     ]
   },
   "dependencies": {},
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/doimushome/doimus-xiaomi.git"

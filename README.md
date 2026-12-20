@@ -33,6 +33,16 @@ Auto-discovers all devices from your Mi Home account. Device type is mapped from
 | `heater` | thermostat |
 | `purifier`, `air` | fan |
 
+
+## Local transport
+
+The plugin uses Xiaomi's local miIO/MIoT UDP protocol (port 54321) when the
+device is reachable on the LAN, and falls back to the cloud otherwise. The IP
+address and token come from the signed-in account's device list and are saved
+in `$DOIMUS_DATA/doimus-xiaomi-devices.json` (mode 0600), so on-device polling
+and control keep working when the cloud is unavailable. Only the power key
+(`siid 2 / piid 1`) is read and written for now.
+
 ## License
 
 Released under the [Apache License 2.0](LICENSE.md).

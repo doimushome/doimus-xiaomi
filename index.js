@@ -2,6 +2,13 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { MiioLocal } = require("./miot-local");
+const {
+  loadInventory,
+  saveInventory,
+  extractLocalDevices,
+  mergeInventory,
+} = require("./inventory");
 
 let savedApi = null;
 let log = null;
@@ -11,6 +18,7 @@ let restartTimer = null;
 let currentConfig = null;
 let deviceCount = 0;
 const registeredDeviceIds = new Set();
+let localClients = new Map();
 
 function sessionFile() {
   const dir = process.env.DOIMUS_DATA || path.join(os.homedir(), ".doimus");
@@ -306,35 +314,100 @@ module.exports = {
 
     // Prefer the cached session (the password is never persisted); fall
     // back to any credentials still in config for existing installs.
+    let cloudReady = false;
     const cached = loadSession();
     if (cached && cached.region === cloud.region) {
       cloud.serviceToken = cached.serviceToken;
       cloud.ssecurity = cached.ssecurity;
       cloud.userId = cached.userId;
+      cloudReady = true;
       log("info", "Using cached Xiaomi session");
     } else if (config.username && config.password) {
       try {
         await cloud.login(config.username, config.password);
         saveSession(cloud);
+        cloudReady = true;
         log("info", "Logged into Mi Cloud");
       } catch (err) {
-        log("error", `Login failed: ${err.message}`);
-        return;
+        log("warn", `Login failed: ${err.message}`);
       }
-    } else {
-      log("error", "Not signed in — use Sign in with Xiaomi above.");
-      return;
     }
 
-    let devices;
-    try {
-      devices = await cloud.getDeviceList();
-      deviceCount = devices.length;
-      log("info", `Found ${devices.length} Xiaomi device(s)`);
-    } catch (err) {
-      log("error", `Failed to get device list: ${err.message}`);
-      return;
+    let devices = [];
+    let cloudFetched = false;
+    if (cloudReady) {
+      try {
+        devices = await cloud.getDeviceList();
+        cloudFetched = true;
+        deviceCount = devices.length;
+        log("info", `Found ${devices.length} Xiaomi device(s)`);
+      } catch (err) {
+        log("warn", `Failed to get device list: ${err.message}`);
+      }
     }
+
+    if (cloudFetched) {
+      const merged = mergeInventory(loadInventory(), extractLocalDevices(devices));
+      saveInventory(merged);
+    }
+
+    let localOnly = false;
+    if (!cloudFetched) {
+      const saved = loadInventory();
+      if (!saved.length) {
+        if (!cloudReady) log("error", "Not signed in — use Sign in with Xiaomi above.");
+        else log("error", "Failed to get device list and no saved local devices are available.");
+        return;
+      }
+      localOnly = true;
+      devices = saved.map((entry) => ({
+        did: entry.did,
+        name: entry.name,
+        model: entry.model,
+        localip: entry.ip,
+        token: entry.token,
+      }));
+      deviceCount = devices.length;
+      log("info", `Cloud unavailable — using ${devices.length} saved local device(s)`);
+    }
+
+    const localInventory = new Map(loadInventory().map((entry) => [entry.did, entry]));
+
+    function localClientFor(record) {
+      if (!record || !record.ip || !record.token) return null;
+      let client = localClients.get(record.did);
+      if (!client) {
+        try {
+          client = new MiioLocal({ ip: record.ip, token: record.token });
+        } catch (err) {
+          log("debug", `Local transport unavailable for ${record.did}: ${err.message}`);
+          return null;
+        }
+        localClients.set(record.did, client);
+      }
+      return client;
+    }
+
+    async function pollLocal(record) {
+      const client = localClientFor(record);
+      if (!client) return null;
+      const result = await client.getProperties([{ did: "2.1", siid: 2, piid: 1 }]);
+      const entry = Array.isArray(result) ? result[0] : result;
+      if (!entry || entry.value === undefined) return null;
+      return { on: entry.value === true || entry.value === 1 };
+    }
+
+    const TYPE_ICONS = {
+      light: "light",
+      switch: "switch",
+      fan: "fan",
+      blind: "blind",
+      lock: "lock",
+      thermostat: "thermostat",
+      air_conditioner: "thermostat",
+      sensor: "sensor",
+      vacuum: "switch",
+    };
 
     for (const dev of devices) {
       const did = dev.did || dev.id;
@@ -352,6 +425,7 @@ module.exports = {
         type,
         capabilities: ["on"],
         state: { on: false },
+        metadata: { icon: TYPE_ICONS[type] || "switch" },
       });
       registeredDeviceIds.add(deviceId);
       log("info", `Registered ${type}: ${name} (${model})`);
@@ -365,6 +439,20 @@ module.exports = {
           const did = dev.did || dev.id;
           if (!did) continue;
           const deviceId = `xiaomi-${did}`;
+          const localRecord = localInventory.get(did);
+          if (localRecord) {
+            try {
+              const localState = await pollLocal(localRecord);
+              if (localState && Object.keys(localState).length > 0) {
+                api.updateDeviceState(deviceId, localState);
+                continue;
+              }
+            } catch (err) {
+              log("debug", `Local poll failed for ${deviceId}: ${err.message}`);
+              localClients.delete(did);
+            }
+          }
+          if (localOnly || !cloudReady) continue;
           try {
             const state = await cloud.getDeviceState(did);
             if (!state) continue;
@@ -397,13 +485,30 @@ module.exports = {
 
     api.onCommand(async (deviceId, key, value) => {
       const did = deviceId.replace("xiaomi-", "");
-      if (key === "on") {
+      if (key !== "on") return;
+      const localRecord = localInventory.get(did);
+      if (localRecord) {
         try {
-          await cloud.setProperty(did, 2, 1, value ? true : false);
-          api.updateDeviceState(deviceId, { [key]: value });
+          const client = localClientFor(localRecord);
+          if (client) {
+            await client.setProperties([{ did: "2.1", siid: 2, piid: 1, value: value ? true : false }]);
+            api.updateDeviceState(deviceId, { [key]: value });
+            return;
+          }
         } catch (err) {
-          log("error", `Command error for ${deviceId}: ${err.message}`);
+          log("debug", `Local command failed for ${deviceId}: ${err.message}`);
+          localClients.delete(did);
         }
+      }
+      if (localOnly || !cloudReady) {
+        log("error", `Command error for ${deviceId}: device is not reachable locally and cloud is unavailable`);
+        return;
+      }
+      try {
+        await cloud.setProperty(did, 2, 1, value ? true : false);
+        api.updateDeviceState(deviceId, { [key]: value });
+      } catch (err) {
+        log("error", `Command error for ${deviceId}: ${err.message}`);
       }
     });
 
@@ -416,6 +521,7 @@ module.exports = {
       restartTimer = null;
     }
     deviceCount = 0;
+    localClients.clear();
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
