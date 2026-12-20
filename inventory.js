@@ -72,7 +72,6 @@ function saveInventory(devices) {
 }
 
 module.exports = {
-  INVENTORY_FILE,
   inventoryPath,
   extractLocalDevices,
   mergeInventory,

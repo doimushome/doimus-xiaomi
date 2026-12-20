@@ -175,7 +175,6 @@ describe("Xiaomi plugin local-only path", () => {
       true,
     );
 
-    const plugin = require("../index.js");
     const api = {
       registered: [],
       updates: [],

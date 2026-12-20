@@ -152,9 +152,6 @@ class MiioLocal {
 
 module.exports = {
   MiioLocal,
-  DEFAULT_PORT,
-  HELLO_PACKET,
   encryptPayload,
   decryptPayload,
-  tokenBuffer,
 };
