@@ -7,3 +7,9 @@ description = "Dependencies and build output are not first-party source"
 paths = [
   '''node_modules''',
 ]
+
+[[rules]]
+id = "generic-api-key"
+  [rules.allowlist]
+  description = "Test fixtures carry synthetic keys and reference-implementation vectors, not real credentials"
+  paths = ['''^test/''']
