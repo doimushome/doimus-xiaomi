@@ -18,7 +18,7 @@ let restartTimer = null;
 let currentConfig = null;
 let deviceCount = 0;
 const registeredDeviceIds = new Set();
-let localClients = new Map();
+const localClients = new Map();
 
 function sessionFile() {
   const dir = process.env.DOIMUS_DATA || path.join(os.homedir(), ".doimus");
@@ -74,18 +74,17 @@ const REGIONS = {
 };
 
 // Thin wrapper over the platform fetch. Replaces the hand-rolled node:https
-// client. Query params are still built by withParams; fetch handles the JSON
-// body, timeout, redirect and status handling. The body is parsed as JSON when
-// it parses, and the raw text is kept otherwise.
+// client. Query params are still built by withParams; fetch handles the
+// request body, timeout, redirect and status handling. The body is parsed as
+// JSON when it parses, and the raw text is kept otherwise.
 async function request(url, options = {}) {
   const { method = "GET", body, timeout, followRedirects, acceptStatus } = options;
-  const headers = { ...(options.headers || {}) };
 
   let res;
   try {
     res = await fetch(url, {
       method,
-      headers,
+      headers: options.headers,
       body: body === undefined || body === null ? undefined : body,
       redirect: followRedirects === false ? "manual" : "follow",
       signal: timeout ? AbortSignal.timeout(timeout) : undefined,
@@ -103,20 +102,11 @@ async function request(url, options = {}) {
     data = JSON.parse(text);
   } catch (_) {}
 
-  const headersObj = Object.fromEntries(res.headers);
-  if (typeof res.headers.getSetCookie === "function") {
-    const cookies = res.headers.getSetCookie();
-    if (cookies && cookies.length) {
-      headersObj["set-cookie"] = cookies.length === 1 ? cookies[0] : cookies;
-    }
-  }
-
-  const result = { status: res.status, headers: headersObj, data };
   const accept = acceptStatus || ((s) => s >= 200 && s < 300);
-  if (!accept(result.status)) {
-    throw new Error("Request failed with status code " + result.status);
+  if (!accept(res.status)) {
+    throw new Error("Request failed with status code " + res.status);
   }
-  return result;
+  return data;
 }
 
 function withParams(url, params) {
@@ -139,7 +129,7 @@ class XiaomiCloud {
     const signInUrl = await this._getSignInUrl();
     if (!signInUrl) throw new Error("Failed to get sign in URL");
 
-    const loginResp = await request(
+    const loginData = await request(
       withParams(signInUrl, {
         user: username,
         hash: crypto.createHash("md5").update(password).digest("hex"),
@@ -148,8 +138,7 @@ class XiaomiCloud {
       { headers: { "User-Agent": "MiHome/6.0.0 (Android; 14)" } },
     );
 
-    const raw = loginResp.data;
-    const json = typeof raw === "string" ? this._extractJson(raw) : raw;
+    const json = typeof loginData === "string" ? this._extractJson(loginData) : loginData;
     if (!json || !json.token) {
       throw new Error(`Login failed: ${JSON.stringify({ code: json && json.code, message: json && (json.message || json.description || json.msg) })}`);
     }
@@ -160,7 +149,7 @@ class XiaomiCloud {
   }
 
   async _getSignInUrl() {
-    const res = await request(
+    const data = await request(
       withParams("https://account.xiaomi.com/pass/serviceLogin", {
         sid: "xiaomiio",
         _json: true,
@@ -171,7 +160,7 @@ class XiaomiCloud {
         acceptStatus: (s) => s < 400,
       },
     );
-    const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
+    const raw = typeof data === "string" ? data : JSON.stringify(data);
     const json = this._extractJson(raw);
     return json ? json.location || json.passEndpoint || json.endpoint : null;
   }
@@ -209,13 +198,12 @@ class XiaomiCloud {
 
   async call(uri, data) {
     const { body, headers } = this._signRequest(uri, data);
-    const res = await request(this.baseURL + uri, {
+    return request(this.baseURL + uri, {
       method: "POST",
       headers,
       body,
       timeout: 15000,
     });
-    return res.data;
   }
 
   async getDeviceList() {
@@ -397,15 +385,9 @@ module.exports = {
       return { on: entry.value === true || entry.value === 1 };
     }
 
-    const TYPE_ICONS = {
-      light: "light",
-      switch: "switch",
-      fan: "fan",
-      blind: "blind",
-      lock: "lock",
-      thermostat: "thermostat",
+    // Every other type's icon is the type itself.
+    const ICON_OVERRIDES = {
       air_conditioner: "thermostat",
-      sensor: "sensor",
       vacuum: "switch",
     };
 
@@ -425,7 +407,7 @@ module.exports = {
         type,
         capabilities: ["on"],
         state: { on: false },
-        metadata: { icon: TYPE_ICONS[type] || "switch" },
+        metadata: { icon: ICON_OVERRIDES[type] || type },
       });
       registeredDeviceIds.add(deviceId);
       log("info", `Registered ${type}: ${name} (${model})`);
@@ -443,7 +425,7 @@ module.exports = {
           if (localRecord) {
             try {
               const localState = await pollLocal(localRecord);
-              if (localState && Object.keys(localState).length > 0) {
+              if (localState) {
                 api.updateDeviceState(deviceId, localState);
                 continue;
               }
@@ -457,17 +439,11 @@ module.exports = {
             const state = await cloud.getDeviceState(did);
             if (!state) continue;
 
-            const update = {};
-            if (Array.isArray(state?.properties)) {
-              for (const prop of state.properties) {
-                if (prop.siid === 2 && prop.piid === 1) {
-                  update.on = prop.value === true || prop.value === 1;
-                }
-              }
+            let on = null;
+            for (const prop of Array.isArray(state.properties) ? state.properties : []) {
+              if (prop.siid === 2 && prop.piid === 1) on = prop.value === true || prop.value === 1;
             }
-            if (Object.keys(update).length > 0) {
-              api.updateDeviceState(deviceId, update);
-            }
+            if (on !== null) api.updateDeviceState(deviceId, { on });
           } catch (err) {
             log("debug", `Poll error for ${deviceId}: ${err.message}`);
           }
